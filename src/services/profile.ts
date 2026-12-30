@@ -87,7 +87,6 @@ export async function updateUserProfileDetails({
 }
 
 const CONTRACT_COLLECTION = "memberContracts";
-const ADMIN_EMAIL = process.env.NEXT_PUBLIC_ADMIN_EMAIL;
 
 export class UnregisteredMemberError extends Error {
   constructor() {
@@ -111,13 +110,11 @@ export async function ensureUserProfile(user: User) {
 
   const userDocRef = doc(db, "users", user.uid);
   const userDocSnapshot = await getDoc(userDocRef);
-  const isAdmin = ADMIN_EMAIL ? email === ADMIN_EMAIL : false;
 
   const commonProfileFields = {
     uid: user.uid,
     email,
     displayName: user.displayName ?? "",
-    isAdmin,
     updatedAt: serverTimestamp(),
   };
 
@@ -130,6 +127,8 @@ export async function ensureUserProfile(user: User) {
     userDocRef,
     {
       ...commonProfileFields,
+      // 管理者権限は Firebase コンソールで付与する（firestore.rules で本人の変更を禁止）
+      isAdmin: false,
       photoURL: user.photoURL ?? "",
       nickname: user.displayName ?? "",
       bio: "",

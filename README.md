@@ -15,8 +15,7 @@
    npm install
    ```
 
-2. `.env.example` を参考に `.env.local` を作成し、Firebase プロジェクトの値を設定します。  
-   `NEXT_PUBLIC_ADMIN_EMAIL` には管理者判定に利用するメールアドレスを指定してください。
+2. `.env.example` を参考に `.env.local` を作成し、Firebase プロジェクトの値を設定します。
 
 3. `firebase` プロジェクトには、会員メールの事前登録用として `memberContracts` コレクションを用意し、ドキュメント ID にメールアドレスを設定してください（例：`test@example.com`）。
 
@@ -40,7 +39,7 @@
   - `ProtectedRoute` によりログイン済みユーザのみ `/` を閲覧可能
 - Firestore 初期登録
   - ログイン時に `users/{uid}` ドキュメントを自動生成（存在しない場合）
-  - `.env.local` の `NEXT_PUBLIC_ADMIN_EMAIL` と一致するメールアドレスに `isAdmin: true` を付与
+  - `isAdmin` は `false` で作成。管理者にする場合は、Firebase コンソールで `users/{uid}.isAdmin` を `true` に変更
 
 ### 実装済み (Step 2)
 
@@ -85,9 +84,10 @@
 ### Firestore セキュリティルール
 
 `firestore.rules` では以下を許可しています。
-- `memberContracts`: 全ユーザが読み取り可、管理者のみ編集可
-- `users/{uid}`: 当人のみ読み書き可能
-- `reservations/{id}`: 全員が閲覧可能、自分の予約のみ作成・更新・削除可能
+「会員」は `memberContracts` に登録されたメールアドレスでログインした人です。未登録の人は、自分の登録確認以外の読み書きができません。
+- `memberContracts`: 会員が読み取り可、管理者のみ編集可
+- `users/{uid}`: 会員が閲覧可能、本人と管理者が編集可能。`isAdmin` を付与できるのは管理者のみ
+- `reservations/{id}`: 会員が閲覧可能、自分の予約のみ作成・更新・削除可能
 
 ### Storage ルール
 
