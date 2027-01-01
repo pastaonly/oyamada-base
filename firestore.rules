@@ -9,16 +9,35 @@ service cloud.firestore {
       );
     }
 
-    function isAuthenticated() {
-      return request.auth != null;
+    // 事前登録（memberContracts）された会員だけを通す。ログインしただけの人は含めない
+    function isMember() {
+      return request.auth != null &&
+        request.auth.token.email_verified == true &&
+        exists(/databases/$(database)/documents/memberContracts/$(request.auth.token.email));
+    }
+
+    // 本人が users/{uid} を書くときの制限。管理者権限を自分に付けることと、他人の uid・email を名乗ることを防ぐ
+    function isSafeProfileCreate(userId) {
+      let next = request.resource.data;
+      return next.get("isAdmin", false) == false &&
+        next.get("uid", userId) == userId &&
+        next.get("email", request.auth.token.email) == request.auth.token.email;
+    }
+
+    function isSafeProfileUpdate(userId) {
+      let next = request.resource.data;
+      let previous = resource.data;
+      return (next.get("isAdmin", false) == false || next.isAdmin == previous.get("isAdmin", false)) &&
+        next.get("uid", userId) == userId &&
+        (next.get("email", null) == previous.get("email", null) || next.email == request.auth.token.email);
     }
 
     function isLogOwner(data) {
-      return isAuthenticated() && data.userId == request.auth.uid;
+      return isMember() && data.userId == request.auth.uid;
     }
 
     function isThanksIncrement() {
-      return isAuthenticated() &&
+      return isMember() &&
         request.resource.data.diff(resource.data).changedKeys().hasOnly(["thanksCount", "updatedAt"]) &&
         request.resource.data.thanksCount == resource.data.thanksCount + 1 &&
         request.resource.data.commentCount == resource.data.commentCount;
@@ -28,7 +47,7 @@ service cloud.firestore {
       let diff = request.resource.data.diff(resource.data);
       let previous = resource.data.commentCount == null ? 0 : resource.data.commentCount;
       let next = request.resource.data.commentCount;
-      return isAuthenticated() &&
+      return isMember() &&
         diff.changedKeys().hasOnly(["commentCount", "updatedAt"]) &&
         request.resource.data.thanksCount == resource.data.thanksCount &&
         next != null &&
@@ -37,39 +56,45 @@ service cloud.firestore {
     }
 
     match /memberContracts/{email} {
-      allow read: if request.auth != null;
+      // ログイン時の登録確認のため、自分のメールアドレスの分は未登録でも確認できる
+      allow get: if request.auth != null && request.auth.token.email == email;
+      allow read: if isMember();
       allow write: if isAdmin();
     }
 
     match /users/{userId} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null && (request.auth.uid == userId || isAdmin());
+      // プロフィール作成前の存在確認のため、自分の分は常に読める
+      allow get: if request.auth != null && request.auth.uid == userId;
+      allow read: if isMember();
+      allow create: if isAdmin() || (isMember() && request.auth.uid == userId && isSafeProfileCreate(userId));
+      allow update: if isAdmin() || (isMember() && request.auth.uid == userId && isSafeProfileUpdate(userId));
+      allow delete: if isAdmin();
     }
 
     match /reservations/{reservationId} {
-      allow read: if request.auth != null;
-      allow create: if request.auth != null && request.resource.data.userId == request.auth.uid;
-      allow delete: if request.auth != null && resource.data.userId == request.auth.uid;
-      allow update: if request.auth != null && resource.data.userId == request.auth.uid;
+      allow read: if isMember();
+      allow create: if isMember() && request.resource.data.userId == request.auth.uid;
+      allow delete: if isMember() && resource.data.userId == request.auth.uid;
+      allow update: if isMember() && resource.data.userId == request.auth.uid;
     }
 
     match /activityDefinitions/{definitionId} {
-      allow read: if isAuthenticated();
+      allow read: if isMember();
       allow write: if isAdmin();
     }
 
     match /activityLogs/{logId} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow read: if isMember();
+      allow create: if isMember() && request.resource.data.userId == request.auth.uid;
       allow delete: if isAdmin() || isLogOwner(resource.data);
       allow update: if isAdmin() || isLogOwner(resource.data) || isThanksIncrement() || isCommentCountUpdate();
 
       match /comments/{commentId} {
-        allow read: if isAuthenticated();
-        allow create: if isAuthenticated() &&
+        allow read: if isMember();
+        allow create: if isMember() &&
           request.resource.data.userId == request.auth.uid &&
           request.resource.data.logId == logId;
-        allow update, delete: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+        allow update, delete: if isAdmin() || (isMember() && resource.data.userId == request.auth.uid);
       }
     }
 
