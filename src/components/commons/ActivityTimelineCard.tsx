@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { createPortal } from "react-dom";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import {
   ChatBubbleLeftIcon,
@@ -132,12 +132,12 @@ export function ActivityCard({
     }
   };
 
-  const handleCommentCountChange = (count: number) => {
-    setLogState((prev) => ({
-      ...prev,
-      commentCount: count,
-    }));
-  };
+  // コメント購読の依存に入るため、再描画で関数が変わらないようにする（変わると購読がやり直され続ける）
+  const handleCommentCountChange = useCallback((count: number) => {
+    setLogState((prev) =>
+      prev.commentCount === count ? prev : { ...prev, commentCount: count },
+    );
+  }, []);
 
   const handleDelete = async () => {
     setIsMenuOpen(false);

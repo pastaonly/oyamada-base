@@ -557,14 +557,14 @@ export async function incrementActivityThanks(logId: string) {
 
 export function listenActivityComments(
   logId: string,
-  callback: (comments: ActivityComment[]) => void,
+  callback: (comments: ActivityComment[], metadata: { fromCache: boolean }) => void,
 ): Unsubscribe {
   const logRef = doc(logsCollection, logId);
   const commentsCollection = collection(logRef, "comments");
   const q = query(commentsCollection, orderBy("createdAt", "asc"));
   return onSnapshot(q as Query<ActivityCommentDoc>, (snapshot: QuerySnapshot<ActivityCommentDoc>) => {
     const comments = snapshot.docs.map(mapCommentDoc);
-    callback(comments);
+    callback(comments, { fromCache: snapshot.metadata.fromCache });
   });
 }
 
