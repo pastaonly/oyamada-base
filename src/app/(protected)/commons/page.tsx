@@ -69,6 +69,17 @@ export default function CommonsPage() {
 
   return (
     <div className="grid gap-10">
+      {userProfile?.isAdmin && (
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => setIsManagerOpen(true)}
+            className="rounded-full border border-blue-200 bg-white px-4 py-2 text-sm font-semibold text-blue-600 transition hover:border-blue-300"
+          >
+            アクティビティ管理
+          </button>
+        </div>
+      )}
       {content}
       {userProfile?.isAdmin && (
         <ActivityDefinitionManagerDialog

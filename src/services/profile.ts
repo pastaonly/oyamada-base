@@ -12,6 +12,7 @@ import {
 } from "firebase/firestore";
 import type { User } from "firebase/auth";
 import { storage, db } from "@/lib/firebaseConfig";
+import { SPACES, type SpaceKey } from "@/constants/schedule";
 import type { AppUser } from "@/types/user";
 
 function createAvatarPath(uid: string) {
@@ -87,6 +88,13 @@ export async function updateUserProfileDetails({
 }
 
 const CONTRACT_COLLECTION = "memberContracts";
+
+// 優先部屋は管理者が memberContracts に設定する。未設定や不明な値は null を返す
+export async function fetchPreferredRoom(email: string): Promise<SpaceKey | null> {
+  const snapshot = await getDoc(doc(db, CONTRACT_COLLECTION, email));
+  const room: unknown = snapshot.data()?.preferredRoom;
+  return typeof room === "string" && Object.hasOwn(SPACES, room) ? (room as SpaceKey) : null;
+}
 
 export class UnregisteredMemberError extends Error {
   constructor() {

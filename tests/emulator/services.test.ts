@@ -1,0 +1,154 @@
+import type { RulesTestEnvironment } from "@firebase/rules-unit-testing";
+import type { User } from "firebase/auth";
+import { deleteDoc, doc, getDoc, setDoc, type Firestore } from "firebase/firestore";
+import type { FirebaseStorage } from "firebase/storage";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildUser } from "../fixtures";
+import { connectAs, createTestEnvironment, disconnectAll, seedMembers, type TestUser } from "./helpers";
+
+// アプリのコードが使う接続先を、エミュレーターにログインした人へ差し替える
+const current = vi.hoisted(() => ({
+  db: undefined as unknown as Firestore,
+  storage: undefined as unknown as FirebaseStorage,
+}));
+vi.mock("@/lib/firebaseConfig", () => ({
+  get db() {
+    return current.db;
+  },
+  get storage() {
+    return current.storage;
+  },
+}));
+
+const bob = buildUser({ uid: "bob", email: "bob@example.com", nickname: "ボブ" });
+
+async function loginAs(uid: TestUser) {
+  Object.assign(current, connectAs(uid));
+  vi.resetModules();
+  return {
+    reservations: await import("@/services/reservations"),
+    commons: await import("@/services/commons"),
+    profile: await import("@/services/profile"),
+  };
+}
+
+describe("データ操作", () => {
+  let env: RulesTestEnvironment;
+  beforeAll(async () => {
+    env = await createTestEnvironment();
+  });
+  beforeEach(async () => {
+    await env.clearFirestore();
+    await seedMembers(env);
+  });
+  afterEach(() => disconnectAll());
+  afterAll(() => env.cleanup());
+
+  const slot = { date: "2027-01-04", timeSlot: "morning" } as const;
+
+  it("予約は押すたびに登録と取り消しが切り替わる", async () => {
+    const { reservations } = await loginAs("alice");
+    const target = { ...slot, space: "front", user: buildUser() } as const;
+    expect(await reservations.toggleReservation(target)).toBe("created");
+    expect(await reservations.toggleReservation(target)).toBe("removed");
+  });
+
+  it("リビングは1人だけ、手前の部屋は複数人で予約できる", async () => {
+    const first = await loginAs("alice");
+    await first.reservations.toggleReservation({ ...slot, space: "living", user: buildUser() });
+    await first.reservations.toggleReservation({ ...slot, space: "front", user: buildUser() });
+    const second = await loginAs("bob");
+    expect(await second.reservations.toggleReservation({ ...slot, space: "living", user: bob })).toBe("blocked");
+    expect(await second.reservations.toggleReservation({ ...slot, space: "front", user: bob })).toBe("created");
+  });
+
+  it("期間内の予約だけを購読し、コメントも届く", async () => {
+    const { reservations } = await loginAs("alice");
+    const user = buildUser();
+    await reservations.toggleReservation({ ...slot, space: "front", user });
+    await reservations.toggleReservation({ ...slot, date: "2027-02-01", space: "front", user });
+    await reservations.setReservationComment({
+      reservationId: reservations.reservationDocId(slot.date, "front", slot.timeSlot, user.uid),
+      comment: "朝から使います",
+    });
+    const map = await new Promise<Record<string, { comment?: string }[]>>((resolve) => {
+      const unsubscribe = reservations.subscribeReservationsByDateRange("2027-01-04", "2027-01-10", (value) => {
+        resolve(value);
+        setTimeout(() => unsubscribe());
+      });
+    });
+    expect(Object.keys(map)).toEqual(["2027-01-04_front_morning"]);
+    expect(map["2027-01-04_front_morning"][0].comment).toBe("朝から使います");
+  });
+
+  it("管理者が設定した優先部屋を本人が取得できる", async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), "memberContracts", "alice@example.com"), { preferredRoom: "living" });
+      await setDoc(doc(context.firestore(), "memberContracts", "bob@example.com"), { preferredRoom: "unknown" });
+    });
+    const { profile } = await loginAs("alice");
+    expect(await profile.fetchPreferredRoom("alice@example.com")).toBe("living");
+    expect(await profile.fetchPreferredRoom("bob@example.com")).toBeNull();
+  });
+
+  it("会員の初回ログインでプロフィールを作り、未登録の人は拒否する", async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      await deleteDoc(doc(context.firestore(), "users", "alice"));
+    });
+    const member = await loginAs("alice");
+    await member.profile.ensureUserProfile({
+      uid: "alice",
+      email: "alice@example.com",
+      displayName: "Alice",
+      photoURL: null,
+    } as User);
+    const created = await getDoc(doc(current.db, "users", "alice"));
+    expect(created.data()).toMatchObject({ nickname: "Alice", isAdmin: false });
+
+    const outsider = await loginAs("stranger");
+    await expect(
+      outsider.profile.ensureUserProfile({ uid: "stranger", email: "stranger@example.com" } as User),
+    ).rejects.toThrow("このメールアドレスは登録されていません");
+  });
+
+  it("活動を記録し、ありがとうとコメントの件数が増減する", async () => {
+    const admin = await loginAs("admin");
+    const definitionId = await admin.commons.createActivityDefinition({
+      title: "掃除",
+      iconId: "sparkles",
+      options: [{ id: "floor", label: "床" }],
+      isActive: true,
+    });
+
+    const alice = await loginAs("alice");
+    const logId = await alice.commons.createActivityLog({
+      input: {
+        definitionId,
+        optionIds: ["floor"],
+        note: "きれいにしました",
+        executedAt: new Date("2027-01-01T10:00:00+09:00"),
+        photoFile: null,
+      },
+      user: buildUser(),
+    });
+
+    const second = await loginAs("bob");
+    await second.commons.incrementActivityThanks(logId);
+    await second.commons.createActivityComment({ logId, input: { body: "ありがとう" }, user: bob });
+    const { logs } = await second.commons.fetchActivityLogs({ limitCount: 10 });
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({ optionLabels: ["床"], thanksCount: 1, commentCount: 1 });
+
+    const commentId = await new Promise<string>((resolve) => {
+      const unsubscribe = second.commons.listenActivityComments(logId, (comments) => {
+        if (comments.length > 0) {
+          resolve(comments[0].id);
+          setTimeout(() => unsubscribe());
+        }
+      });
+    });
+    await second.commons.deleteActivityComment({ logId, commentId, user: bob });
+    const after = await second.commons.fetchActivityLogs({ limitCount: 10, userId: "alice" });
+    expect(after.logs[0].commentCount).toBe(0);
+  });
+});
