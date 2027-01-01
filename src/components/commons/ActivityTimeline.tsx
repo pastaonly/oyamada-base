@@ -1,7 +1,9 @@
 'use client';
 
 import { startTransition, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import type { Timestamp } from "firebase/firestore";
 import { fetchActivityLogs, type ActivityLogCursor } from "@/services/commons";
+import { fetchLatestActivityCreatedAt, markActivitiesSeen } from "@/services/commonsUnread";
 import type { ActivityDefinition, ActivityLog } from "@/types/commons";
 import type { AppUser } from "@/types/user";
 import { ActivityCard } from "@/components/commons/ActivityTimelineCard";
@@ -30,6 +32,8 @@ export function ActivityTimeline({
   const [isLoading, setIsLoading] = useState(true);
   const [isFetchingMore, setIsFetchingMore] = useState(false);
   const [hasMore, setHasMore] = useState(true);
+  const [seenUntil, setSeenUntil] = useState<Timestamp | null>(null);
+  const currentUserId = currentUser?.uid ?? null;
   const observerRef = useRef<IntersectionObserver | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
@@ -38,14 +42,24 @@ export function ActivityTimeline({
       startTransition(() => {
         setIsLoading(true);
       });
-      const { logs: fetchedLogs, nextCursor } = await fetchActivityLogs({
-        limitCount: PAGE_SIZE,
-        userId,
-      });
+      const [{ logs: fetchedLogs, nextCursor }, latestCreatedAt] = await Promise.all([
+        fetchActivityLogs({
+          limitCount: PAGE_SIZE,
+          userId,
+        }),
+        // 特定の会員だけを表示しているときは、全体を見たことにしない
+        userId
+          ? null
+          : fetchLatestActivityCreatedAt().catch((error) => {
+              console.error("Failed to fetch latest activity", error);
+              return null;
+            }),
+      ]);
       startTransition(() => {
         setLogs(fetchedLogs);
         setCursor(nextCursor);
         setHasMore(Boolean(nextCursor));
+        setSeenUntil(latestCreatedAt);
         setIsLoading(false);
       });
     },
@@ -79,6 +93,15 @@ export function ActivityTimeline({
   useEffect(() => {
     loadInitial(initialUserFilter ?? null);
   }, [loadInitial, initialUserFilter, refreshKey]);
+
+  useEffect(() => {
+    if (!currentUserId || !seenUntil) {
+      return;
+    }
+    markActivitiesSeen(currentUserId, seenUntil).catch((error) => {
+      console.error("Failed to mark activities as seen", error);
+    });
+  }, [currentUserId, seenUntil]);
 
   useEffect(() => {
     if (!sentinelRef.current) {
