@@ -14,6 +14,7 @@ import { ReservationCommentModal } from "@/components/schedule/ReservationCommen
 import { SpaceTabs } from "@/components/schedule/SpaceTabs";
 import type { ScheduleDate } from "@/components/schedule/types";
 import { SPACES, TIME_SLOTS, type SpaceKey, type TimeSlotKey } from "@/constants/schedule";
+import { usePreferredRoom } from "@/hooks/usePreferredRoom";
 import { useUserProfile } from "@/hooks/useUserProfile";
 import {
   clearReservationComment,
@@ -25,13 +26,13 @@ import {
   type ReservationRecord,
 } from "@/services/reservations";
 import { addDays, formatDisplayDate, formatISODate, startOfWeek } from "@/utils/date";
+import { buildSpaceOrder } from "@/utils/spaceOrder";
 
 const heroIcon = {
   prev: <ChevronLeftIcon className="h-5 w-5" aria-hidden="true" />,
   next: <ChevronRightIcon className="h-5 w-5" aria-hidden="true" />,
 };
 
-const SPACE_DISPLAY_ORDER: SpaceKey[] = ["front", "back", "living"];
 type HighlightedUserWithDate = HighlightedUser & { date: string };
 
 function getInitial(name: string) {
@@ -43,10 +44,13 @@ function getInitial(name: string) {
 
 export default function Home() {
   const { userProfile, isLoading } = useUserProfile();
+  const { preferredRoom, isLoading: isPreferredRoomLoading } = usePreferredRoom(
+    userProfile?.email ?? null,
+  );
   const [weekStartDate, setWeekStartDate] = useState(() => startOfWeek(new Date()));
   const [reservations, setReservations] = useState<ReservationMap>({});
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [activeSpace, setActiveSpace] = useState<SpaceKey>("front");
+  const [selectedSpace, setSelectedSpace] = useState<SpaceKey | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
   const [commentTarget, setCommentTarget] = useState<
     | {
@@ -89,7 +93,9 @@ export default function Home() {
     [dates],
   );
 
-  const spaceOrder = SPACE_DISPLAY_ORDER;
+  const spaceOrder = buildSpaceOrder(preferredRoom);
+  // 部屋を選ぶまでは先頭（優先部屋）を表示する
+  const activeSpace = selectedSpace ?? spaceOrder[0];
 
   useEffect(() => {
     if (dates.length === 0) {
@@ -444,7 +450,7 @@ export default function Home() {
     );
   };
 
-  if (isLoading || !userProfile) {
+  if (isLoading || !userProfile || isPreferredRoomLoading) {
     return (
       <div className="flex min-h-[200px] items-center justify-center text-slate-600">
         読み込み中...
@@ -507,7 +513,7 @@ export default function Home() {
       <SpaceTabs
         spaces={spaceOrder}
         activeSpace={activeSpace}
-        onSelect={setActiveSpace}
+        onSelect={setSelectedSpace}
       />
 
       <DesktopScheduleGrid
