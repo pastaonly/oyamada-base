@@ -21,8 +21,26 @@ export async function createTestEnvironment() {
   });
 }
 
+// データを空にして会員を登録し直す。閉じた直後の接続が残っているとエミュレーターが
+// 消去に失敗することがあるため、その場合はやり直す
+export async function resetData(env: RulesTestEnvironment) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await env.clearFirestore();
+      break;
+    } catch (error) {
+      if (attempt === 5) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+  await env.clearStorage();
+  await seedMembers(env);
+}
+
 // alice・bob は会員、admin は管理者、stranger は事前登録のない人
-export async function seedMembers(env: RulesTestEnvironment) {
+async function seedMembers(env: RulesTestEnvironment) {
   await env.withSecurityRulesDisabled(async (context) => {
     const db = context.firestore();
     for (const uid of ["alice", "bob", "admin"]) {

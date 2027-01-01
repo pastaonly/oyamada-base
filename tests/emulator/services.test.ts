@@ -4,7 +4,7 @@ import { deleteDoc, doc, getDoc, setDoc, type Firestore } from "firebase/firesto
 import type { FirebaseStorage } from "firebase/storage";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildUser } from "../fixtures";
-import { connectAs, createTestEnvironment, disconnectAll, seedMembers, type TestUser } from "./helpers";
+import { connectAs, createTestEnvironment, disconnectAll, resetData, type TestUser } from "./helpers";
 
 // アプリのコードが使う接続先を、エミュレーターにログインした人へ差し替える
 const current = vi.hoisted(() => ({
@@ -38,8 +38,7 @@ describe("データ操作", () => {
     env = await createTestEnvironment();
   });
   beforeEach(async () => {
-    await env.clearFirestore();
-    await seedMembers(env);
+    await resetData(env);
   });
   afterEach(() => disconnectAll());
   afterAll(() => env.cleanup());

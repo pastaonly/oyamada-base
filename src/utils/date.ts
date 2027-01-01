@@ -33,6 +33,12 @@ export function formatDisplayDate(date: Date): string {
   return formatter.format(date);
 }
 
+// "2027-01-05" を "2027年1月5日" にする
+export function formatJapaneseDate(isoDate: string): string {
+  const [year, month, day] = isoDate.split("-").map(Number);
+  return `${year}年${month}月${day}日`;
+}
+
 export function formatJapaneseMonthDay(date: Date): string {
   const tzDate = new Date(date.toLocaleString("en-US", { timeZone: "Asia/Tokyo" }));
   const month = tzDate.getMonth() + 1;

@@ -6,9 +6,7 @@ import clsx from "clsx";
 import { ActivityIconBadge } from "@/components/commons/ActivityIconBadge";
 import type { ActivityDefinition, ActivityOption, ActivityPhotoInfo } from "@/types/commons";
 import { formatISODate } from "@/utils/date";
-
-const ACCEPTED_TYPES = ["image/jpeg", "image/png", "image/heic"];
-const MAX_FILE_SIZE_MB = 8;
+import { ACCEPTED_PHOTO_TYPES, MAX_PHOTO_SIZE_MB, validatePhotoFile } from "@/utils/photoFile";
 
 export type ActivityFormValues = {
   definitionId: string;
@@ -37,20 +35,6 @@ type ActivityFormProps = {
 
 function getDefaultExecutedAt() {
   return formatISODate(new Date());
-}
-
-function normalizeFileType(file: File): string {
-  if (file.type) {
-    return file.type;
-  }
-  const lowerName = file.name.toLowerCase();
-  if (lowerName.endsWith(".heic")) {
-    return "image/heic";
-  }
-  if (lowerName.endsWith(".png")) {
-    return "image/png";
-  }
-  return "image/jpeg";
 }
 
 export function ActivityForm({
@@ -126,14 +110,9 @@ export function ActivityForm({
     if (!file) {
       return;
     }
-    const normalizedType = normalizeFileType(file);
-    if (!ACCEPTED_TYPES.includes(normalizedType)) {
-      setLocalError("JPEG / PNG / HEIC の画像を選択してください");
-      event.target.value = "";
-      return;
-    }
-    if (file.size > MAX_FILE_SIZE_MB * 1024 * 1024) {
-      setLocalError(`${MAX_FILE_SIZE_MB}MB 以下の画像を選択してください`);
+    const photoError = validatePhotoFile(file);
+    if (photoError) {
+      setLocalError(photoError);
       event.target.value = "";
       return;
     }
@@ -277,7 +256,7 @@ export function ActivityForm({
           <label className="inline-flex cursor-pointer items-center justify-center rounded-xl border border-dashed border-slate-300 px-4 py-3 text-sm text-slate-600 transition hover:border-blue-400 hover:text-blue-600">
             <input
               type="file"
-              accept={ACCEPTED_TYPES.join(",")}
+              accept={ACCEPTED_PHOTO_TYPES.join(",")}
               className="hidden"
               onChange={handleFileChange}
               disabled={submitting}
@@ -319,7 +298,7 @@ export function ActivityForm({
             </button>
           )}
           {!photoPreviewUrl && !showExistingPhoto && (
-            <p className="text-xs text-slate-500">JPEG / PNG / HEIC (最大 {MAX_FILE_SIZE_MB}MB)</p>
+            <p className="text-xs text-slate-500">JPEG / PNG / HEIC (最大 {MAX_PHOTO_SIZE_MB}MB)</p>
           )}
         </div>
       </div>

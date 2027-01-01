@@ -1,7 +1,7 @@
 import type { RulesTestEnvironment } from "@firebase/rules-unit-testing";
 import { addDoc, collection, doc, getDoc, serverTimestamp, type Firestore } from "firebase/firestore";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { connectAs, createTestEnvironment, disconnectAll, seedMembers } from "./helpers";
+import { connectAs, createTestEnvironment, disconnectAll, resetData } from "./helpers";
 
 const current = vi.hoisted(() => ({ db: undefined as unknown as Firestore }));
 vi.mock("@/lib/firebaseConfig", () => ({
@@ -30,8 +30,7 @@ describe("コモンズの新着", () => {
     env = await createTestEnvironment();
   });
   beforeEach(async () => {
-    await env.clearFirestore();
-    await seedMembers(env);
+    await resetData(env);
     current.db = connectAs("alice").db;
   });
   afterEach(async () => {
