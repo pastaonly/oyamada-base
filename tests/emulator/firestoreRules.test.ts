@@ -1,7 +1,7 @@
 import { assertFails, assertSucceeds, type RulesTestEnvironment } from "@firebase/rules-unit-testing";
 import { collection, doc, getDoc, getDocs, setDoc, updateDoc } from "firebase/firestore";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, it } from "vitest";
-import { connectAs, createTestEnvironment, disconnectAll, seedMembers } from "./helpers";
+import { connectAs, createTestEnvironment, disconnectAll, resetData } from "./helpers";
 
 describe("firestore.rules", () => {
   let env: RulesTestEnvironment;
@@ -9,8 +9,7 @@ describe("firestore.rules", () => {
     env = await createTestEnvironment();
   });
   beforeEach(async () => {
-    await env.clearFirestore();
-    await seedMembers(env);
+    await resetData(env);
   });
   afterEach(() => disconnectAll());
   afterAll(() => env.cleanup());

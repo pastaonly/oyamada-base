@@ -25,5 +25,12 @@ service firebase.storage {
       allow read: if isMember();
       allow write: if (isMember() && request.auth.uid == userId) || isAdmin();
     }
+
+    // entryOwnerId は記録を登録した人、userId は写真を追加した人
+    match /historyEntries/{entryOwnerId}/{userId}/{entryId}/{fileName} {
+      allow read: if isMember();
+      allow create, update: if isMember() && request.auth.uid == userId;
+      allow delete: if (isMember() && request.auth.uid in [entryOwnerId, userId]) || isAdmin();
+    }
   }
 }
