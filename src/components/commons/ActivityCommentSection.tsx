@@ -44,9 +44,12 @@ export function ActivityCommentSection({
   const [processingCommentId, setProcessingCommentId] = useState<string | null>(null);
 
   useEffect(() => {
-    const unsubscribe = listenActivityComments(logId, (list) => {
+    const unsubscribe = listenActivityComments(logId, (list, { fromCache }) => {
       setComments(list);
-      onCountChange?.(list.length);
+      // キャッシュは古いことがあるため、件数はサーバーと同期できたときだけ反映する
+      if (!fromCache) {
+        onCountChange?.(list.length);
+      }
     });
     return () => unsubscribe();
   }, [logId, onCountChange]);
