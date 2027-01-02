@@ -14,6 +14,7 @@ import type { User } from "firebase/auth";
 import { storage, db } from "@/lib/firebaseConfig";
 import { SPACES, type SpaceKey } from "@/constants/schedule";
 import type { AppUser } from "@/types/user";
+import { PHOTO_CACHE_CONTROL } from "@/utils/photoFile";
 
 function createAvatarPath(uid: string) {
   const uniqueId =
@@ -25,7 +26,7 @@ function createAvatarPath(uid: string) {
 
 export async function updateUserAvatar(file: File, user: AppUser) {
   const storageRef = ref(storage, createAvatarPath(user.uid));
-  await uploadBytes(storageRef, file);
+  await uploadBytes(storageRef, file, { cacheControl: PHOTO_CACHE_CONTROL });
   const downloadURL = await getDownloadURL(storageRef);
 
   const userRef = doc(db, "users", user.uid);

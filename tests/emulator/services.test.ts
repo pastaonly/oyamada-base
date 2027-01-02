@@ -1,7 +1,7 @@
 import type { RulesTestEnvironment } from "@firebase/rules-unit-testing";
 import type { User } from "firebase/auth";
 import { deleteDoc, doc, getDoc, setDoc, type Firestore } from "firebase/firestore";
-import type { FirebaseStorage } from "firebase/storage";
+import { getMetadata, listAll, ref, type FirebaseStorage } from "firebase/storage";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildUser } from "../fixtures";
 import { connectAs, createTestEnvironment, disconnectAll, resetData, type TestUser } from "./helpers";
@@ -18,6 +18,11 @@ vi.mock("@/lib/firebaseConfig", () => ({
   get storage() {
     return current.storage;
   },
+}));
+
+// 画像の縮小はブラウザでしか動かないため差し替える
+vi.mock("@/utils/image", () => ({
+  processActivityPhoto: async (file: File) => ({ main: { blob: file }, thumbnail: { blob: file } }),
 }));
 
 const bob = buildUser({ uid: "bob", email: "bob@example.com", nickname: "ボブ" });
@@ -149,5 +154,44 @@ describe("データ操作", () => {
     await second.commons.deleteActivityComment({ logId, commentId, user: bob });
     const after = await second.commons.fetchActivityLogs({ limitCount: 10, userId: "alice" });
     expect(after.logs[0].commentCount).toBe(0);
+  });
+
+  it("活動の写真を差し替えると、新しい写真が別の場所に残り、古い写真は消える", async () => {
+    const admin = await loginAs("admin");
+    const definitionId = await admin.commons.createActivityDefinition({
+      title: "掃除",
+      iconId: "sparkles",
+      options: [],
+      isActive: true,
+    });
+    const { commons } = await loginAs("alice");
+    const input = { definitionId, optionIds: [], note: "", executedAt: new Date() };
+    const user = buildUser();
+    const photoFile = new File(["1"], "1.jpg", { type: "image/jpeg" });
+    const logId = await commons.createActivityLog({ input: { ...input, photoFile }, user });
+    const before = (await commons.fetchActivityLogs({ limitCount: 1 })).logs[0].photo!;
+    await commons.updateActivityLog({ logId, input: { ...input, photoFile, removePhoto: false }, user });
+    const after = (await commons.fetchActivityLogs({ limitCount: 1 })).logs[0].photo!;
+
+    const root = await listAll(ref(current.storage, `activityLogs/alice/${logId}`));
+    const folders = await Promise.all(root.prefixes.map((folder) => listAll(folder)));
+    const items = [root, ...folders].flatMap((list) => list.items);
+    expect(items.map((item) => item.fullPath).sort()).toEqual(
+      [after.storagePath, after.thumbnailStoragePath].sort(),
+    );
+    for (const item of items) {
+      expect((await getMetadata(item)).cacheControl).toContain("max-age=31536000");
+    }
+    expect(after.storagePath).not.toBe(before.storagePath);
+  });
+
+  it("プロフィール画像を、端末に長く残せる設定で保存する", async () => {
+    const { profile } = await loginAs("alice");
+    const url = await profile.updateUserAvatar(new File(["1"], "1.png", { type: "image/png" }), buildUser());
+    expect((await getDoc(doc(current.db, "users", "alice"))).data()?.photoURL).toBe(url);
+    expect(await getMetadata(ref(current.storage, url))).toMatchObject({
+      contentType: "image/png",
+      cacheControl: expect.stringContaining("max-age=31536000"),
+    });
   });
 });

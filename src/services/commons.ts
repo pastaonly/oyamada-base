@@ -50,6 +50,7 @@ import {
   type UpdateActivityLogInput,
 } from "@/types/commons";
 import { processActivityPhoto } from "@/utils/image";
+import { PHOTO_CACHE_CONTROL } from "@/utils/photoFile";
 
 type FirestoreTimestampValue = Timestamp | FieldValue | null;
 
@@ -339,17 +340,15 @@ async function uploadActivityPhoto(
   file: File,
 ): Promise<ActivityPhotoInfo> {
   const processed = await processActivityPhoto(file);
-  const basePath = `activityLogs/${userId}/${logId}`;
+  // 差し替えたときに、あとで消す古い写真と重ならないよう、毎回別の場所に保存する
+  const basePath = `activityLogs/${userId}/${logId}/${crypto.randomUUID()}`;
   const mainPath = `${basePath}/photo.jpg`;
   const thumbPath = `${basePath}/thumbnail.jpg`;
+  const metadata = { contentType: "image/jpeg", cacheControl: PHOTO_CACHE_CONTROL };
 
   const [mainUpload, thumbUpload]: UploadResult[] = await Promise.all([
-    uploadBytes(ref(storage, mainPath), processed.main.blob, {
-      contentType: "image/jpeg",
-    }),
-    uploadBytes(ref(storage, thumbPath), processed.thumbnail.blob, {
-      contentType: "image/jpeg",
-    }),
+    uploadBytes(ref(storage, mainPath), processed.main.blob, metadata),
+    uploadBytes(ref(storage, thumbPath), processed.thumbnail.blob, metadata),
   ]);
 
   const [mainUrl, thumbUrl] = await Promise.all([
