@@ -1,5 +1,7 @@
 export const ACCEPTED_PHOTO_TYPES = ["image/jpeg", "image/png", "image/heic"];
 export const MAX_PHOTO_SIZE_MB = 8;
+// 一度読み込んだ写真を端末に残して使い回す。古い写真が残らないよう、保存するたびに別のファイル名を使うこと
+export const PHOTO_CACHE_CONTROL = "private, max-age=31536000, immutable";
 
 function normalizeFileType(file: File): string {
   if (file.type) {

@@ -19,6 +19,7 @@ import { deleteObject, getDownloadURL, ref, uploadBytes } from "firebase/storage
 import { db, storage } from "@/lib/firebaseConfig";
 import type { HistoryEntry, HistoryEntryInput, HistoryPhoto } from "@/types/history";
 import { processActivityPhoto } from "@/utils/image";
+import { PHOTO_CACHE_CONTROL } from "@/utils/photoFile";
 
 const ENTRIES = "historyEntries";
 // 登録した人以外も写真を追加できるよう、記録とは別のコレクションに1枚ずつ保存する
@@ -28,11 +29,7 @@ const PHOTOS = "historyPhotos";
 const PAGE_SIZE = 10;
 // カードの幅に合わせた大きさ。原寸は写真を開いたときだけ読み込む
 const THUMBNAIL_WIDTH = 480;
-// 写真は上書きしないため、一度読み込んだものは端末に残して使い回す
-const PHOTO_METADATA = {
-  contentType: "image/jpeg",
-  cacheControl: "private, max-age=31536000, immutable",
-};
+const PHOTO_METADATA = { contentType: "image/jpeg", cacheControl: PHOTO_CACHE_CONTROL };
 
 type EntryDoc = Omit<HistoryEntry, "id" | "photos" | "createdAt"> & { createdAt: Timestamp };
 type PhotoDoc = Omit<HistoryPhoto, "id"> & {
