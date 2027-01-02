@@ -23,6 +23,7 @@ vi.mock("@/lib/firebaseConfig", () => ({
 // 画像の縮小はブラウザでしか動かないため差し替える
 vi.mock("@/utils/image", () => ({
   processActivityPhoto: async (file: File) => ({ main: { blob: file }, thumbnail: { blob: file } }),
+  processAvatar: async () => new Blob(["small"]),
 }));
 
 const bob = buildUser({ uid: "bob", email: "bob@example.com", nickname: "ボブ" });
@@ -185,12 +186,13 @@ describe("データ操作", () => {
     expect(after.storagePath).not.toBe(before.storagePath);
   });
 
-  it("プロフィール画像を、端末に長く残せる設定で保存する", async () => {
+  it("プロフィール画像を縮小し、端末に長く残せる設定で保存する", async () => {
     const { profile } = await loginAs("alice");
     const url = await profile.updateUserAvatar(new File(["1"], "1.png", { type: "image/png" }), buildUser());
     expect((await getDoc(doc(current.db, "users", "alice"))).data()?.photoURL).toBe(url);
     expect(await getMetadata(ref(current.storage, url))).toMatchObject({
-      contentType: "image/png",
+      size: "small".length,
+      contentType: "image/jpeg",
       cacheControl: expect.stringContaining("max-age=31536000"),
     });
   });
