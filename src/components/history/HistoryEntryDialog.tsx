@@ -38,7 +38,7 @@ export function HistoryEntryDialog({ entry, onSubmit, onClose }: HistoryEntryDia
       .filter((photo) => !removedPhotos.some((removed) => removed.id === photo.id))
       .map((photo) => ({
         key: photo.id,
-        url: photo.url,
+        url: photo.thumbnailUrl ?? photo.url,
         onRemove: () => setRemovedPhotos((current) => [...current, photo]),
       })),
     ...newPhotos.map(({ url }) => ({

@@ -36,7 +36,7 @@ export function PhotoSlideshow({ photos, label, isAutoPlay, onOpen }: PhotoSlide
         className="mt-4 block w-full overflow-hidden rounded-xl"
       >
         <Image
-          src={photo.url}
+          src={photo.thumbnailUrl ?? photo.url}
           alt={label}
           width={photo.width}
           height={photo.height}
@@ -141,7 +141,7 @@ function Slideshow({ photos, label, isAutoPlay, onOpen }: PhotoSlideshowProps) {
               )}
             >
               <Image
-                src={photo.url}
+                src={photo.thumbnailUrl ?? photo.url}
                 alt={`${label}${photoIndex + 1}`}
                 width={photo.width}
                 height={photo.height}
