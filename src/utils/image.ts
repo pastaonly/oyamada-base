@@ -86,42 +86,74 @@ async function loadImageSource(blob: Blob): Promise<{
   };
 }
 
+type Rect = { x: number; y: number; width: number; height: number };
+
+// 画像の area の部分を、指定した大きさの JPEG にする
+async function renderJpeg(
+  source: CanvasImageSource,
+  area: Rect,
+  width: number,
+  height: number,
+  quality: number,
+): Promise<ResizedImageResult> {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  if (!context) {
+    throw new Error("画像の変換に失敗しました");
+  }
+  // JPEG は透明にできず、そのままでは透明な部分が黒くなる
+  context.fillStyle = "#fff";
+  context.fillRect(0, 0, width, height);
+  context.imageSmoothingQuality = "high";
+  context.drawImage(source, area.x, area.y, area.width, area.height, 0, 0, width, height);
+
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (result) => {
+        if (result) {
+          resolve(result);
+        } else {
+          reject(new Error("画像の変換に失敗しました"));
+        }
+      },
+      "image/jpeg",
+      quality,
+    );
+  });
+  return { blob, width, height };
+}
+
 async function resizeImage(blob: Blob, targetWidth: number, quality = 0.85): Promise<ResizedImageResult> {
   const { source, width, height, cleanup } = await loadImageSource(blob);
 
   try {
     const scale = width > targetWidth ? targetWidth / width : 1;
-    const outputWidth = Math.max(Math.round(width * scale), 1);
-    const outputHeight = Math.max(Math.round(height * scale), 1);
+    return await renderJpeg(
+      source,
+      { x: 0, y: 0, width, height },
+      Math.max(Math.round(width * scale), 1),
+      Math.max(Math.round(height * scale), 1),
+      quality,
+    );
+  } finally {
+    cleanup();
+  }
+}
 
-    const canvas = document.createElement("canvas");
-    canvas.width = outputWidth;
-    canvas.height = outputHeight;
-    const context = canvas.getContext("2d");
-    if (!context) {
-      throw new Error("画像の変換に失敗しました");
-    }
-    context.drawImage(source, 0, 0, outputWidth, outputHeight);
+// 表示は最大84px。高精細な画面でもぼやけない大きさにする
+const AVATAR_SIZE = 256;
 
-    const outputBlob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob(
-        (result) => {
-          if (result) {
-            resolve(result);
-          } else {
-            reject(new Error("画像の変換に失敗しました"));
-          }
-        },
-        "image/jpeg",
-        quality,
-      );
-    });
+// 丸く切り抜いて表示するのに合わせ、中央を正方形に切り出して縮小する
+export async function processAvatar(file: File): Promise<Blob> {
+  const { source, width, height, cleanup } = await loadImageSource(await ensureJpegBlob(file));
 
-    return {
-      blob: outputBlob,
-      width: outputWidth,
-      height: outputHeight,
-    };
+  try {
+    const side = Math.min(width, height);
+    const size = Math.min(side, AVATAR_SIZE);
+    const area = { x: (width - side) / 2, y: (height - side) / 2, width: side, height: side };
+    return (await renderJpeg(source, area, size, size, 0.85)).blob;
   } finally {
     cleanup();
   }
