@@ -4,6 +4,7 @@ import { useState } from "react";
 import { HistoryEntryDialog } from "@/components/history/HistoryEntryDialog";
 import { HistoryPhotoViewer } from "@/components/history/HistoryPhotoViewer";
 import { HistoryTimeline } from "@/components/history/HistoryTimeline";
+import { LoadMoreTrigger } from "@/components/history/LoadMoreTrigger";
 import { useHistoryEntries } from "@/hooks/useHistoryEntries";
 import { useUserProfile } from "@/hooks/useUserProfile";
 import {
@@ -18,7 +19,7 @@ import { formatJapaneseDate } from "@/utils/date";
 
 export default function HistoryPage() {
   const { userProfile } = useUserProfile();
-  const { entries, isLoading, hasError } = useHistoryEntries();
+  const { entries, pageCount, hasMore, hasError, loadMore, refresh } = useHistoryEntries();
   // entry が null なら新規登録、dialog が null なら閉じている
   const [dialog, setDialog] = useState<{ entry: HistoryEntry | null } | null>(null);
   const [viewer, setViewer] = useState<{ entryId: string; index: number } | null>(null);
@@ -34,23 +35,35 @@ export default function HistoryPage() {
   const canDeletePhoto = (entry: HistoryEntry, photo: HistoryPhoto) =>
     canEdit(entry) || photo.userId === userProfile?.uid;
 
+  // 変更は済んでいるため、読み直せなくても変更の失敗としては扱わない
+  const showLatest = async (entryId: string) => {
+    try {
+      await refresh(entryId);
+    } catch (error) {
+      console.error("Failed to refresh history entry", error);
+      setErrorMessage("変更は済みましたが、最新の内容を表示できません。ページを読み込み直してください。");
+    }
+  };
+
   const handleAddPhotos = async (entry: HistoryEntry, files: File[]) => {
     if (!userProfile) {
       throw new Error("ログイン情報を確認できません");
     }
     await addHistoryPhotos(userProfile.uid, entry, files);
+    await showLatest(entry.id);
   };
 
-  const handleDeletePhoto = async (photo: HistoryPhoto) => {
+  const handleDeletePhoto = async (entry: HistoryEntry, photo: HistoryPhoto) => {
     if (!window.confirm("この写真を削除しますか？")) {
       return;
     }
     setErrorMessage(null);
     try {
       await deleteHistoryPhoto(photo);
-      if (viewerEntry?.photos.length === 1) {
+      if (entry.photos.length === 1) {
         setViewer(null);
       }
+      await showLatest(entry.id);
     } catch (error) {
       setViewer(null);
       setErrorMessage(error instanceof Error ? error.message : "写真の削除に失敗しました");
@@ -63,8 +76,9 @@ export default function HistoryPage() {
     }
     if (dialog?.entry) {
       await updateHistoryEntry(userProfile.uid, dialog.entry, input);
+      await showLatest(dialog.entry.id);
     } else {
-      await createHistoryEntry(userProfile.uid, input);
+      await showLatest(await createHistoryEntry(userProfile.uid, input));
     }
   };
 
@@ -76,6 +90,7 @@ export default function HistoryPage() {
     setErrorMessage(null);
     try {
       await deleteHistoryEntry(entry);
+      await showLatest(entry.id);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "削除に失敗しました");
     }
@@ -101,17 +116,7 @@ export default function HistoryPage() {
         </p>
       )}
 
-      {isLoading ? (
-        <p className="py-10 text-center text-sm text-slate-500">読み込み中...</p>
-      ) : hasError ? (
-        <p role="alert" className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-600">
-          ヒストリーを取得できませんでした。時間をおいて読み込み直してください。
-        </p>
-      ) : entries.length === 0 ? (
-        <p className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500 shadow-sm">
-          まだ記録がありません。最初の出来事を登録してみましょう。
-        </p>
-      ) : (
+      {entries.length > 0 && (
         <HistoryTimeline
           entries={entries}
           isAutoPlay={viewer === null && dialog === null}
@@ -122,6 +127,23 @@ export default function HistoryPage() {
           onOpenPhoto={(entry, index) => setViewer({ entryId: entry.id, index })}
         />
       )}
+      {hasError ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-600"
+        >
+          ヒストリーを取得できませんでした。
+          <button type="button" onClick={loadMore} className="font-semibold underline">
+            もう一度読み込む
+          </button>
+        </div>
+      ) : hasMore ? (
+        <LoadMoreTrigger key={pageCount} onReach={loadMore} />
+      ) : entries.length === 0 ? (
+        <p className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500 shadow-sm">
+          まだ記録がありません。最初の出来事を登録してみましょう。
+        </p>
+      ) : null}
 
       {viewerEntry && viewerIndex >= 0 && (
         <HistoryPhotoViewer
@@ -130,7 +152,7 @@ export default function HistoryPage() {
           title={`${formatJapaneseDate(viewerEntry.date)}の写真`}
           canDelete={(photo) => canDeletePhoto(viewerEntry, photo)}
           onMove={(index) => setViewer({ entryId: viewerEntry.id, index })}
-          onDelete={handleDeletePhoto}
+          onDelete={(photo) => handleDeletePhoto(viewerEntry, photo)}
           onClose={() => setViewer(null)}
         />
       )}

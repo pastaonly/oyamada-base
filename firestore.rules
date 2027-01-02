@@ -124,6 +124,7 @@ service cloud.firestore {
       let path = data.storagePath.split("/");
       return data.createdAt is timestamp && data.order is int && data.url is string &&
         data.width is number && data.height is number &&
+        data.get("thumbnailUrl", "") is string &&
         path.size() == 5 && path[0] == "historyEntries" &&
         path[1] == getAfter(historyEntryPath(data.entryId)).data.userId &&
         path[2] == request.auth.uid && path[3] == data.entryId;

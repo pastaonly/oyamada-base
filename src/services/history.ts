@@ -1,15 +1,18 @@
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
-  onSnapshot,
+  limit,
   orderBy,
   query,
   serverTimestamp,
+  startAfter,
   where,
   writeBatch,
+  type DocumentSnapshot,
+  type QueryDocumentSnapshot,
   type Timestamp,
-  type Unsubscribe,
   type WriteBatch,
 } from "firebase/firestore";
 import { deleteObject, getDownloadURL, ref, uploadBytes } from "firebase/storage";
@@ -21,7 +24,17 @@ const ENTRIES = "historyEntries";
 // 登録した人以外も写真を追加できるよう、記録とは別のコレクションに1枚ずつ保存する
 const PHOTOS = "historyPhotos";
 
-type EntryDoc = Omit<HistoryEntry, "id" | "photos"> & { createdAt: Timestamp };
+// 写真の記録をまとめて探せる件数（30件）に収める
+const PAGE_SIZE = 10;
+// カードの幅に合わせた大きさ。原寸は写真を開いたときだけ読み込む
+const THUMBNAIL_WIDTH = 480;
+// 写真は上書きしないため、一度読み込んだものは端末に残して使い回す
+const PHOTO_METADATA = {
+  contentType: "image/jpeg",
+  cacheControl: "private, max-age=31536000, immutable",
+};
+
+type EntryDoc = Omit<HistoryEntry, "id" | "photos" | "createdAt"> & { createdAt: Timestamp };
 type PhotoDoc = Omit<HistoryPhoto, "id"> & {
   entryId: string;
   // 一度に追加した写真の中での順番
@@ -30,85 +43,88 @@ type PhotoDoc = Omit<HistoryPhoto, "id"> & {
 };
 type UploadedPhoto = Omit<HistoryPhoto, "id" | "userId">;
 
-// 新しい日付を先頭にし、同じ日付なら後から登録したものを先にする。写真は追加した順に並べる
-export function subscribeHistoryEntries(
-  callback: (entries: HistoryEntry[]) => void,
-  onError: (error: unknown) => void,
-): Unsubscribe {
-  let entries: Omit<HistoryEntry, "photos">[] | null = null;
-  let photosByEntry: Map<string, HistoryPhoto[]> | null = null;
+export type HistoryCursor = QueryDocumentSnapshot;
+export type HistoryPage = {
+  entries: HistoryEntry[];
+  // 続きを読み込む位置。最後まで読んだら null
+  nextCursor: HistoryCursor | null;
+};
 
-  const notify = () => {
-    if (entries && photosByEntry) {
-      const photos = photosByEntry;
-      callback(entries.map((entry) => ({ ...entry, photos: photos.get(entry.id) ?? [] })));
-    }
-  };
-
-  const unsubscribeEntries = onSnapshot(
-    query(collection(db, ENTRIES), orderBy("date", "desc")),
-    (snapshot) => {
-      entries = snapshot.docs
-        .map((docSnap) => ({
-          id: docSnap.id,
-          data: docSnap.data({ serverTimestamps: "estimate" }) as EntryDoc,
-        }))
-        .sort(
-          (a, b) =>
-            b.data.date.localeCompare(a.data.date) ||
-            b.data.createdAt.toMillis() - a.data.createdAt.toMillis(),
-        )
+// 写真は追加した順に並べる
+async function withPhotos(entryDocs: DocumentSnapshot[]): Promise<HistoryEntry[]> {
+  if (entryDocs.length === 0) {
+    return [];
+  }
+  const snapshot = await getDocs(
+    query(collection(db, PHOTOS), where("entryId", "in", entryDocs.map((entry) => entry.id))),
+  );
+  const rows = snapshot.docs
+    .map((docSnap) => ({ id: docSnap.id, data: docSnap.data() as PhotoDoc }))
+    .sort(
+      (a, b) =>
+        a.data.createdAt.toMillis() - b.data.createdAt.toMillis() || a.data.order - b.data.order,
+    );
+  return entryDocs.map((docSnap) => {
+    const { date, comment, userId, createdAt } = docSnap.data() as EntryDoc;
+    return {
+      id: docSnap.id,
+      date,
+      comment,
+      userId,
+      createdAt: createdAt.toMillis(),
+      photos: rows
+        .filter(({ data }) => data.entryId === docSnap.id)
         .map(({ id, data }) => ({
           id,
-          date: data.date,
-          comment: data.comment,
           userId: data.userId,
-        }));
-      notify();
-    },
-    onError,
-  );
+          url: data.url,
+          thumbnailUrl: data.thumbnailUrl,
+          storagePath: data.storagePath,
+          width: data.width,
+          height: data.height,
+        })),
+    };
+  });
+}
 
-  const unsubscribePhotos = onSnapshot(
-    collection(db, PHOTOS),
-    (snapshot) => {
-      const rows = snapshot.docs
-        .map((docSnap) => ({
-          id: docSnap.id,
-          data: docSnap.data({ serverTimestamps: "estimate" }) as PhotoDoc,
-        }))
-        .sort(
-          (a, b) =>
-            a.data.createdAt.toMillis() - b.data.createdAt.toMillis() ||
-            a.data.order - b.data.order,
-        );
-      const grouped = new Map<string, HistoryPhoto[]>();
-      for (const { id, data } of rows) {
-        const { entryId, userId, url, storagePath, width, height } = data;
-        const photos = grouped.get(entryId) ?? [];
-        photos.push({ id, userId, url, storagePath, width, height });
-        grouped.set(entryId, photos);
-      }
-      photosByEntry = grouped;
-      notify();
-    },
-    onError,
+// 新しい日付から順に、1ページ分だけ読み込む。同じ日付の中の順番は、受け取った側で createdAt を使ってそろえる
+export async function fetchHistoryPage(cursor: HistoryCursor | null): Promise<HistoryPage> {
+  const { docs } = await getDocs(
+    query(
+      collection(db, ENTRIES),
+      orderBy("date", "desc"),
+      ...(cursor ? [startAfter(cursor)] : []),
+      limit(PAGE_SIZE),
+    ),
   );
-
-  return () => {
-    unsubscribeEntries();
-    unsubscribePhotos();
+  return {
+    entries: await withPhotos(docs),
+    nextCursor: docs.length === PAGE_SIZE ? docs[docs.length - 1] : null,
   };
 }
 
-async function deletePhotoFiles(photos: { storagePath: string }[]) {
+// 削除されていれば null を返す
+export async function fetchHistoryEntry(entryId: string): Promise<HistoryEntry | null> {
+  const docSnap = await getDoc(doc(db, ENTRIES, entryId));
+  return docSnap.exists() ? (await withPhotos([docSnap]))[0] : null;
+}
+
+function thumbnailPath(storagePath: string) {
+  return storagePath.replace(/\.jpg$/, "_thumb.jpg");
+}
+
+async function deletePhotoFiles(photos: Pick<HistoryPhoto, "storagePath" | "thumbnailUrl">[]) {
   // 記録の保存や削除は済んでいるため、写真を消せなくても失敗にしない
   await Promise.all(
-    photos.map((photo) =>
-      deleteObject(ref(storage, photo.storagePath)).catch((error) => {
-        console.error("Failed to delete history photo", error);
-      }),
-    ),
+    photos
+      .flatMap(({ storagePath, thumbnailUrl }) =>
+        thumbnailUrl === undefined ? [storagePath] : [storagePath, thumbnailPath(storagePath)],
+      )
+      .map((path) =>
+        deleteObject(ref(storage, path)).catch((error) => {
+          console.error("Failed to delete history photo", error);
+        }),
+      ),
   );
 }
 
@@ -122,14 +138,20 @@ async function saveWithPhotos(
   const uploaded: UploadedPhoto[] = [];
   try {
     for (const file of files) {
-      const { main } = await processActivityPhoto(file);
+      const { main, thumbnail } = await processActivityPhoto(file, {
+        thumbnailWidth: THUMBNAIL_WIDTH,
+      });
       // 記録を登録した人も消せるよう、パスに両者の uid を入れる（storage.rules で使う）
       const storagePath = `${ENTRIES}/${entry.userId}/${userId}/${entry.id}/${crypto.randomUUID()}.jpg`;
+      const photo: UploadedPhoto = { url: "", storagePath, width: main.width, height: main.height };
       const photoRef = ref(storage, storagePath);
-      await uploadBytes(photoRef, main.blob, { contentType: "image/jpeg" });
-      const photo = { url: "", storagePath, width: main.width, height: main.height };
+      await uploadBytes(photoRef, main.blob, PHOTO_METADATA);
       uploaded.push(photo);
       photo.url = await getDownloadURL(photoRef);
+      const thumbnailRef = ref(storage, thumbnailPath(storagePath));
+      await uploadBytes(thumbnailRef, thumbnail.blob, PHOTO_METADATA);
+      photo.thumbnailUrl = "";
+      photo.thumbnailUrl = await getDownloadURL(thumbnailRef);
     }
     const batch = writeBatch(db);
     prepare(batch);
@@ -149,7 +171,11 @@ async function saveWithPhotos(
   }
 }
 
-export async function createHistoryEntry(userId: string, input: HistoryEntryInput) {
+// 登録した記録のIDを返す
+export async function createHistoryEntry(
+  userId: string,
+  input: HistoryEntryInput,
+): Promise<string> {
   const entryRef = doc(collection(db, ENTRIES));
   await saveWithPhotos(userId, { id: entryRef.id, userId }, input.newPhotos, (batch) => {
     batch.set(entryRef, {
@@ -160,6 +186,7 @@ export async function createHistoryEntry(userId: string, input: HistoryEntryInpu
       updatedAt: serverTimestamp(),
     });
   });
+  return entryRef.id;
 }
 
 export async function updateHistoryEntry(

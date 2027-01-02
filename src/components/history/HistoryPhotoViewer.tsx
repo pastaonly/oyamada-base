@@ -77,6 +77,17 @@ export function HistoryPhotoViewer({
         </div>
       </div>
       <div className="relative min-h-0 flex-1" onClick={onClose}>
+        {/* 原寸を読み込む間は、一覧で読み込み済みの小さい写真を見せる */}
+        {photo.thumbnailUrl && (
+          <Image
+            key={`${photo.id}-thumbnail`}
+            src={photo.thumbnailUrl}
+            alt=""
+            fill
+            className="object-contain p-2"
+            unoptimized
+          />
+        )}
         <Image
           key={photo.id}
           src={photo.url}
